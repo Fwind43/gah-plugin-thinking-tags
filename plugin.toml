@@ -1,5 +1,5 @@
 name = "thinking-tags"
-version = "0.1.1"
+version = "0.1.2"
 category = "extension"
 entry = "main:apply"
 description = "Wrap native Claude and OpenAI reasoning streams/blocks in <thinking> tags, extract inline <think>/<thinking> tags into response.thinking, and strip thinking blocks in fast_ask without modifying GenericAgent."

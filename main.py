@@ -17,6 +17,7 @@ without modifying GenericAgent source files:
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -87,20 +88,21 @@ def _decode_sse_json(raw_line: Any) -> dict | None:
 def _make_parse_claude_json(orig: Callable, enabled_fn: Callable[[], bool]) -> Callable:
     native = _has_native_thinking_tags(orig)
 
-    def _parse_claude_json(data):
+    @functools.wraps(orig)
+    def _parse_claude_json(data, *args, **kwargs):
         if (
             not enabled_fn()
             or native
             or not isinstance(data, dict)
             or data.get("type") == "error"
         ):
-            return (yield from orig(data))
+            return (yield from orig(data, *args, **kwargs))
         yielded_blocks = [
             b
             for b in (data.get("content") or [])
             if isinstance(b, dict) and b.get("type") in ("text", "thinking")
         ]
-        gen = orig(data)
+        gen = orig(data, *args, **kwargs)
         idx = 0
         try:
             while True:
@@ -127,9 +129,10 @@ def _make_parse_claude_json(orig: Callable, enabled_fn: Callable[[], bool]) -> C
 def _make_parse_openai_json(orig: Callable, enabled_fn: Callable[[], bool]) -> Callable:
     native = _has_native_thinking_tags(orig)
 
-    def _parse_openai_json(data, api_mode="chat_completions"):
+    @functools.wraps(orig)
+    def _parse_openai_json(data, api_mode="chat_completions", *args, **kwargs):
         if not enabled_fn() or native or not isinstance(data, dict):
-            return (yield from orig(data, api_mode))
+            return (yield from orig(data, api_mode, *args, **kwargs))
         events: list[tuple[str, str]] = []
         thinking_texts: list[str] = []
         if api_mode == "responses":
@@ -166,7 +169,7 @@ def _make_parse_openai_json(orig: Callable, enabled_fn: Callable[[], bool]) -> C
                 if msg.get("content", ""):
                     events.append(("text", msg["content"]))
 
-        gen = orig(data, api_mode)
+        gen = orig(data, api_mode, *args, **kwargs)
         ev_idx = 0
         while ev_idx < len(events) and events[ev_idx][0] == "thinking":
             yield f"<thinking>{events[ev_idx][1]}</thinking>"
@@ -204,9 +207,10 @@ def _make_parse_openai_json(orig: Callable, enabled_fn: Callable[[], bool]) -> C
 def _make_parse_claude_sse(orig: Callable, enabled_fn: Callable[[], bool]) -> Callable:
     native = _has_native_thinking_tags(orig)
 
-    def _parse_claude_sse(resp_lines):
+    @functools.wraps(orig)
+    def _parse_claude_sse(resp_lines, *args, **kwargs):
         if not enabled_fn() or native:
-            return (yield from orig(resp_lines))
+            return (yield from orig(resp_lines, *args, **kwargs))
 
         pending: deque[str] = deque()
         state = {"in_thinking": False, "passthrough": False, "block_type": None}
@@ -242,7 +246,7 @@ def _make_parse_claude_sse(orig: Callable, enabled_fn: Callable[[], bool]) -> Ca
 
                 yield raw_line
 
-        gen = orig(_tracked_lines())
+        gen = orig(_tracked_lines(), *args, **kwargs)
         try:
             while True:
                 chunk = next(gen)
@@ -301,9 +305,10 @@ def _make_parse_claude_sse(orig: Callable, enabled_fn: Callable[[], bool]) -> Ca
 def _make_parse_openai_sse(orig: Callable, enabled_fn: Callable[[], bool]) -> Callable:
     native = _has_native_thinking_tags(orig)
 
-    def _parse_openai_sse(resp_lines, api_mode="chat_completions"):
+    @functools.wraps(orig)
+    def _parse_openai_sse(resp_lines, api_mode="chat_completions", *args, **kwargs):
         if not enabled_fn() or native:
-            return (yield from orig(resp_lines, api_mode))
+            return (yield from orig(resp_lines, api_mode, *args, **kwargs))
 
         pending: deque[tuple[str, str | None]] = deque()
         state = {
@@ -411,7 +416,7 @@ def _make_parse_openai_sse(orig: Callable, enabled_fn: Callable[[], bool]) -> Ca
                             pending.append(("text", None))
                     yield raw_line
 
-        gen = orig(_tracked_lines(), api_mode)
+        gen = orig(_tracked_lines(), api_mode, *args, **kwargs)
         try:
             while True:
                 chunk = next(gen)
@@ -539,6 +544,7 @@ def _extract_inline_thinking_from_response(resp: Any, mod: Any = None) -> Any:
 def _make_native_ask(
     orig: Callable, mod: Any, enabled_fn: Callable[[], bool]
 ) -> Callable:
+    @functools.wraps(orig)
     def ask(self, *args, **kwargs):
         if not enabled_fn():
             return (yield from orig(self, *args, **kwargs))
@@ -566,8 +572,9 @@ def _make_native_ask(
 
 
 def _make_fast_ask(orig: Callable, enabled_fn: Callable[[], bool]) -> Callable:
-    def fast_ask(prompt, cfg_name):
-        out = orig(prompt, cfg_name)
+    @functools.wraps(orig)
+    def fast_ask(*args, **kwargs):
+        out = orig(*args, **kwargs)
         if not enabled_fn() or not isinstance(out, str):
             return out
         return _THINK_RE.sub("", out).strip()
